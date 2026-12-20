@@ -13,7 +13,7 @@
 #let template(
     meta: (),
     font: "Libertinus Serif",
-    print: false,
+    two-sided: false,
     acknowledgement: "",
     declaration: "",
     abstract-en: "",
@@ -22,6 +22,7 @@
     keywords-cz: "",
     two-page-abstract: false,
     two-page-assignment: false,
+    title-first: false,
     ..intro-args,
     body,
 ) = {
@@ -36,17 +37,10 @@
 
     set text(font: font, size: 11pt, lang: "en", fallback: false)
 
-    // the idea behind the inner margin is that if you lay the book out flat, there should be the same amount of space in the middle as on the outside
-    // however, with binding from Haron.cz, the sides do not lay flat; from discussion with the guy at Haron, 8mm is consumed by the binding, and quite a lot of extra space is lost, since the page does not lay flat due to the binding; when I measured it in my printed thesis, I think the inner margin should be roughly 34mm and the outer margin 36mm at the beginning and end (where one side lays flat), and a bit more than that in the middle, but the variance based on how much you press down on the page is quite high, so we can make our lives easier and go with a symmetric 35mm+35mm margin
-    let a4-width = 210mm
-    // let text-width = 140mm // original value from template
-    let text-width = 130mm
-    let margin = (a4-width - text-width) / 2
-
     let footer-display = context {
         let i = counter(page).display()
         if i == [] { return }
-        if print {
+        if two-sided {
             let offset = if two-page-assignment { 2 } else { 1 }
             if calc.odd(here().page() + offset) {
                 align(right, i)
@@ -58,26 +52,45 @@
         }
     }
 
+    let a4-width = 210mm
+    let text-width = 130mm
+    let default-margin = (a4-width - text-width) / 2
+
+    let page-margin = default-margin
+
+    if two-sided {
+        let in-margin = 47mm
+        let out-margin = 32.5mm
+
+        // single prepended page -> swap left and right pages
+        if not two-page-assignment {
+            (in-margin, out-margin) = (out-margin, in-margin)
+        }
+
+        page-margin = (top: default-margin, bottom: default-margin, inside: in-margin, outside: out-margin)
+    }
 
     set page(
         paper: "a4",
-        // same top/bottom margin as inner/outer; looks good in the PDF version
-        margin: margin,
+        margin: page-margin,
     )
 
 
-    // TODO: if title page goes first, put this after the title-page call
-    if print and not two-page-assignment {
-        page[]
-    }
+    if title-first {
+        title-page(two-sided, font: font, ..meta)
+        imprint-page(two-sided, ..meta)
 
-    // render title page before configuring the rest, which we don't use
-    title-page(print, font: font, ..meta)
+        if two-sided and not two-page-assignment {
+            page[]
+        }
+    } else {
+        // assignment first (default behaviour)
+        if two-sided and not two-page-assignment {
+            page[]
+        }
 
-    pagebreak()
-
-    if print {
-        page[]
+        title-page(two-sided, font: font, ..meta)
+        imprint-page(two-sided, ..meta)
     }
 
     {
@@ -88,11 +101,8 @@
         block(width: 60%, acknowledgement)
         v(2fr)
 
-        if print {
-            page[]
-        }
+        pagebreak(weak: true)
     }
-    pagebreak()
 
     {
         set par(justify: true)
@@ -100,7 +110,8 @@
         v(1fr)
         [
             #set align(right)
-            = Declaration]
+            = Declaration
+        ]
         declaration
         v(1.5em)
 
@@ -108,14 +119,8 @@
         meta.submission-date.display("[day]. [month]. [year]")
         h(1fr)
         box(width: 1fr, repeat[.])
+        pagebreak(weak: true)
     }
-
-    pagebreak()
-
-    imprint-page(print, ..meta)
-
-
-    pagebreak()
 
     set page(numbering: "i", footer: footer-display)
 
@@ -132,7 +137,7 @@
         h(1em)
         keywords-en
 
-        if print or two-page-abstract {
+        if two-page-abstract {
             pagebreak()
         }
         v(28mm)
@@ -148,8 +153,8 @@
         h(1em)
         keywords-cz
         set text(lang: "en")
+        pagebreak(weak: true)
     }
-    pagebreak()
 
 
     // alongside flex-caption allows for short and long figure captions
@@ -162,10 +167,14 @@
 
     outline(depth: 2, indent: auto)
     pagebreak()
-    outline(title: "List of Figures", target: figure.where(kind: image))
-    outline(title: "List of Tables", target: figure.where(kind: table))
-    outline(title: "List of Code Listings", target: figure.where(kind: raw))
-    outline(title: "List of Algorithms", target: figure.where(kind: "algo"))
+    {
+        // only show a list if there is content in it
+        show outline: it => if query(it.target) != () { it }
+        outline(title: "List of Figures", target: figure.where(kind: image))
+        outline(title: "List of Tables", target: figure.where(kind: table))
+        outline(title: "List of Code Listings", target: figure.where(kind: raw))
+        outline(title: "List of Algorithms", target: figure.where(kind: "algo"))
+    }
 
 
     set heading(outlined: true)
@@ -184,6 +193,30 @@
     show figure.caption: set text(0.9em)
     show figure.caption: box.with(width: 92%)
     show figure.caption: par.with(justify: false)
+
+    show figure.where(kind: table): set figure.caption(position: top)
+    show figure.where(kind: raw): set figure.caption(position: top)
+    show figure.where(kind: "algo"): set figure.caption(position: top)
+
+    // LaTeX style tables, taken from diatypst src
+    show figure.where(kind: table): it => {
+        show table: set table(
+            stroke: (x, y) => (
+                x: none,
+                bottom: 0.8pt + black,
+                top: if y == 0 { 0.8pt + black } else if y == 1 { 0.4pt + black } else { 0pt },
+            ),
+        )
+
+        show table.cell.where(y: 0): set text(
+            style: "normal",
+            weight: "bold",
+        ) // for first / header row
+
+        set table.hline(stroke: 0.4pt + black)
+        set table.vline(stroke: 0.4pt)
+        it
+    }
 
     // Render code blocks with a grey background and external padding.
     show raw.where(block: true): it => {
@@ -225,10 +258,8 @@
         counter(figure.where(kind: raw)).update(0)
         counter(figure.where(kind: "algo")).update(0)
 
-        if print {
-            // TODO: figure out odd or even, ask during printing process
-            // Probably even makes sense for "even spreads" viewing
-            pagebreak(weak: true, to: "even")
+        if two-sided {
+            pagebreak(weak: true, to: if two-page-assignment { "odd" } else { "even" })
         } else {
             pagebreak(weak: true)
         }
@@ -264,6 +295,15 @@
     show heading.where(level: 3): it => {
         set text(size: 16pt, weight: "bold")
         block(it, below: 16pt, above: 22pt)
+    }
+
+    // Level 4+ headings are not numbered.
+    show heading: it => {
+        if it.level >= 4 {
+            it.body
+        } else {
+            it
+        }
     }
 
     //   set bibliography(style: "chicago-notes", title: none)
